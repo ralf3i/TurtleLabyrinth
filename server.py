@@ -8,6 +8,7 @@ Lehrer:  http://localhost:8000/admin    (nur am Lehrerrechner erreichbar)
 Kinder:  http://<IP-des-Lehrerrechners>:8000   (wird beim Start angezeigt)
 """
 import ast
+import csv
 import json
 import math
 import operator
@@ -17,6 +18,7 @@ import socket
 import sys
 import threading
 import uuid
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -30,6 +32,7 @@ MAX_MOVES = 400                # max. Bewegungen/Drehungen pro Fahrt
 MAX_STEPS = 20000              # max. ausgeführte Anweisungen (gegen Endlosschleifen)
 COLORS = ["rot", "gelb", "gruen", "blau"]
 STATIC = Path(__file__).parent / "static"
+PLAYER_LOG = Path(__file__).parent / "spieler.csv"   # jede Anmeldung wird hier angehängt
 
 lock = threading.Lock()
 
@@ -492,7 +495,20 @@ def public_state(pid, admin):
 
 
 # ----------------------------------------------------------------- Aktionen
-def do_join(body):
+def log_player(name, color, number, ip):
+    """Hängt eine Zeile an spieler.csv an (Semikolon + BOM, damit Excel Umlaute richtig zeigt)."""
+    try:
+        new = not PLAYER_LOG.exists()
+        with open(PLAYER_LOG, "a", newline="", encoding="utf-8-sig" if new else "utf-8") as f:
+            w = csv.writer(f, delimiter=";")
+            if new:
+                w.writerow(["Zeitpunkt", "Name", "Farbe", "Zahl", "IP-Adresse"])
+            w.writerow([datetime.now().strftime("%Y-%m-%d %H:%M:%S"), name, color, number, ip])
+    except OSError as e:
+        print("Konnte spieler.csv nicht schreiben:", e)
+
+
+def do_join(body, ip=""):
     name = str(body.get("name", "")).strip()[:20]
     color = body.get("color")
     try:
@@ -505,6 +521,7 @@ def do_join(body):
         return {"ok": False, "error": "Bitte die Farbe deiner Karte wählen"}
     pid = body.get("pid") if body.get("pid") in S["players"] else uuid.uuid4().hex
     S["players"][pid] = {"name": name, "color": color, "number": number}
+    log_player(name, color, number, ip)
     if S["phase"] == "playing" and color not in S["order"]:
         cur = current_team()       # Nachzügler mit neuer Farbe: in Farbreihenfolge einreihen
         S["order"] = [c for c in COLORS if c in S["order"] or c == color]
@@ -646,7 +663,7 @@ class Handler(BaseHTTPRequestHandler):
             body = {}
         with lock:
             if u.path == "/api/join":
-                return self.send(200, do_join(body))
+                return self.send(200, do_join(body, self.client_address[0]))
             if u.path == "/api/submit":
                 return self.send(200, do_submit(body))
             if u.path.startswith("/api/admin/"):
