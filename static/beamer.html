@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Turtle-Labyrinth – Beamer</title>
+<style>
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background:#f5f3ee; color:#1d1d1f; display:flex; flex-direction:column; overflow:hidden; }
+  #top { padding:14px 24px; font-size:34px; font-weight:800; text-align:center; background:#fff; border-bottom:6px solid #ccc; min-height:76px; }
+  #main { flex:1; display:flex; min-height:0; }
+  #stage { flex:1; position:relative; min-width:0; }
+  canvas { position:absolute; inset:0; width:100%; height:100%; }
+  #side { width:300px; padding:14px; display:flex; flex-direction:column; gap:12px; overflow:auto; }
+  .team { background:#fff; border-radius:14px; border-left:12px solid; padding:10px 14px; box-shadow:0 2px 8px #0001; }
+  .team.cur { box-shadow:0 0 0 4px currentColor; }
+  .team h3 { margin:0 0 4px; font-size:22px; display:flex; justify-content:space-between; }
+  .team .m { font-size:16px; line-height:1.5; color:#333; }
+  .team .m b { background:#ffeb3b; padding:0 4px; border-radius:4px; }
+  .team .info { font-size:14px; color:#666; margin-top:4px; }
+  #lobby { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; background:#f5f3eef2; gap:18px; }
+  #lobby .url { font-size:56px; font-weight:800; background:#fff; padding:14px 30px; border-radius:16px; box-shadow:0 4px 20px #0002; font-family:ui-monospace, Menlo, monospace; }
+  #lobby .hint { font-size:26px; color:#555; }
+  #pop { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); font-size:72px; font-weight:900; background:#fff; padding:20px 40px; border-radius:24px; box-shadow:0 8px 40px #0004; pointer-events:none; transition:opacity .4s; }
+  .hidden { display:none !important; }
+</style>
+</head>
+<body>
+<div id="top">🐢 Turtle-Labyrinth</div>
+<div id="main">
+  <div id="stage">
+    <canvas id="cv"></canvas>
+    <div id="lobby" class="hidden">
+      <div class="hint">Öffnet im Browser:</div>
+      <div class="url" id="url"></div>
+      <div class="hint">Namen eingeben, Farbe und Zahl eurer UNO-Karte wählen</div>
+    </div>
+    <div id="pop" class="hidden"></div>
+  </div>
+  <div id="side"></div>
+</div>
+<script>
+const NAMES = { rot:"Rot", gelb:"Gelb", gruen:"Grün", blau:"Blau" };
+const COLS  = { rot:"#e53935", gelb:"#f2b705", gruen:"#2e9d44", blau:"#1e6fd9" };
+const ORDER = ["rot", "gelb", "gruen", "blau"];
+const SPEED = 160, TURN_SPEED = 540, MAX_ANIM = 10;   // px/s, Grad/s, max. Sekunden
+const $ = id => document.getElementById(id);
+const cv = $("cv"), ctx = cv.getContext("2d");
+let state = null, shownRun = null, anim = null, popTimer = null;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]));
+
+// ---------------- Animation einer Fahrt
+function startAnim(team, path, result) {
+  const durs = [];
+  for (let i = 1; i < path.length; i++) {
+    const [x0, y0, h0] = path[i - 1], [x1, y1, h1] = path[i];
+    durs.push(Math.hypot(x1 - x0, y1 - y0) / SPEED + Math.abs(h1 - h0) / TURN_SPEED);
+  }
+  let total = durs.reduce((a, b) => a + b, 0);
+  const k = total > MAX_ANIM ? MAX_ANIM / total : 1;
+  anim = { team, path, durs: durs.map(d => d * k), total: total * k, t0: performance.now(), result };
+  hidePop();
+}
+function animPos() {             // -> {pts: bisheriger Weg, cur: [x,y,h], done}
+  const t = (performance.now() - anim.t0) / 1000;
+  const p = anim.path, pts = [p[0]];
+  let acc = 0;
+  for (let i = 0; i < anim.durs.length; i++) {
+    const d = anim.durs[i];
+    if (t < acc + d) {
+      const f = d > 0 ? (t - acc) / d : 1, a = p[i], b = p[i + 1];
+      const cur = [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+      pts.push(cur);
+      return { pts, cur, done:false };
+    }
+    acc += d; pts.push(p[i + 1]);
+  }
+  return { pts, cur: p[p.length - 1], done:true };
+}
+function showPop(text) {
+  $("pop").textContent = text; $("pop").classList.remove("hidden"); $("pop").style.opacity = 1;
+  clearTimeout(popTimer);
+  popTimer = setTimeout(hidePop, 2500);
+}
+function hidePop() { $("pop").classList.add("hidden"); }
+
+// ---------------- Zeichnen
+function draw() {
+  requestAnimationFrame(draw);
+  const W = cv.clientWidth, H = cv.clientHeight, dpr = window.devicePixelRatio || 1;
+  if (cv.width !== W * dpr || cv.height !== H * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  if (!state) return;
+  const m = state.maze, MW = m.cols * m.cell, MH = m.rows * m.cell;
+  const pad = 30, s = Math.min((W - 2 * pad) / MW, (H - 2 * pad) / MH);
+  const ox = (W - MW * s) / 2, oy = (H - MH * s) / 2;
+  const X = x => ox + x * s, Y = y => oy + (MH - y) * s;     // y nach oben wie bei der Turtle
+
+  // Boden + Gitter
+  ctx.fillStyle = "#fff"; ctx.fillRect(X(0), Y(MH), MW * s, MH * s);
+  ctx.strokeStyle = "#eee"; ctx.lineWidth = 1;
+  for (let c = 1; c < m.cols; c++) { ctx.beginPath(); ctx.moveTo(X(c * m.cell), Y(0)); ctx.lineTo(X(c * m.cell), Y(MH)); ctx.stroke(); }
+  for (let r = 1; r < m.rows; r++) { ctx.beginPath(); ctx.moveTo(X(0), Y(r * m.cell)); ctx.lineTo(X(MW), Y(r * m.cell)); ctx.stroke(); }
+  // Ziel (Schachbrett) + Start
+  const g = m.goal, q = m.cell / 5;
+  for (let i = 0; i < 5; i++) for (let j = 0; j < 5; j++) {
+    ctx.fillStyle = (i + j) % 2 ? "#222" : "#fff";
+    ctx.fillRect(X(g[0] + i * q), Y(g[1] + (j + 1) * q), q * s + 0.5, q * s + 0.5);
+  }
+  ctx.globalAlpha = 0.18; ctx.fillStyle = "#2e7d32";
+  ctx.fillRect(X(0), Y(m.cell), m.cell * s, m.cell * s); ctx.globalAlpha = 1;
+  ctx.fillStyle = "#2e7d32"; ctx.font = `bold ${Math.max(10, 11 * s)}px system-ui`; ctx.textAlign = "center";
+  ctx.fillText("START", X(m.cell / 2), Y(4) );
+  // Wände
+  ctx.strokeStyle = "#2b2b2b"; ctx.lineWidth = Math.max(3, 4 * s); ctx.lineCap = "round";
+  ctx.beginPath();
+  for (const w of m.walls) { ctx.moveTo(X(w[0]), Y(w[1])); ctx.lineTo(X(w[2]), Y(w[3])); }
+  ctx.stroke();
+
+  // Spuren + Turtles
+  let animState = anim ? animPos() : null;
+  ORDER.forEach((c, i) => {
+    const t = state.teams[c];
+    if (!t.members.length) return;
+    const off = (i - 1.5) * 2.2;                        // Spuren leicht versetzt
+    let pts = t.path, cur = pts[pts.length - 1], crashed = t.crashed, won = t.won;
+    if (anim && anim.team === c) { pts = animState.pts; cur = animState.cur; if (!animState.done) { crashed = won = false; } }
+    ctx.strokeStyle = COLS[c]; ctx.lineWidth = Math.max(2, 3 * s); ctx.lineJoin = "round"; ctx.globalAlpha = 0.85;
+    ctx.beginPath();
+    pts.forEach((p, k) => k ? ctx.lineTo(X(p[0] + off), Y(p[1] + off)) : ctx.moveTo(X(p[0] + off), Y(p[1] + off)));
+    ctx.stroke(); ctx.globalAlpha = 1;
+    drawTurtle(X(cur[0] + off), Y(cur[1] + off), cur[2], COLS[c], s);
+    if (crashed) emoji("💥", X(cur[0]), Y(cur[1]) - 18 * s, 26 * s);
+    if (won) emoji("🏆" + (t.place || ""), X(cur[0]), Y(cur[1]) - 20 * s, 22 * s);
+  });
+
+  if (anim && animState.done && !anim.shown) {
+    anim.shown = true;
+    const r = anim.result, n = NAMES[anim.team];
+    showPop(r.won ? `🏆 Team ${n} im Ziel!` : r.crashed ? `💥 Wand!` : `✔️ Team ${n}`);
+  }
+}
+function emoji(txt, x, y, size) {
+  ctx.font = `${Math.max(16, size)}px system-ui`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillText(txt, x, y); ctx.textBaseline = "alphabetic";
+}
+function drawTurtle(x, y, heading, color, s) {
+  const k = Math.max(0.7, s * 0.9);
+  ctx.save(); ctx.translate(x, y); ctx.rotate(heading * Math.PI / 180); ctx.scale(k, k);
+  ctx.fillStyle = color; ctx.strokeStyle = "#111"; ctx.lineWidth = 1.5;
+  for (const [lx, ly] of [[-8, -6], [8, -6], [-8, 7], [8, 7]]) { ctx.beginPath(); ctx.arc(lx, ly, 3.5, 0, 7); ctx.fill(); ctx.stroke(); }
+  ctx.beginPath(); ctx.arc(0, -14, 4.5, 0, 7); ctx.fill(); ctx.stroke();           // Kopf (Blickrichtung)
+  ctx.beginPath(); ctx.ellipse(0, 0, 9, 11, 0, 0, 7); ctx.fill(); ctx.stroke();    // Panzer
+  ctx.strokeStyle = "#0005"; ctx.beginPath(); ctx.ellipse(0, 0, 5, 6.5, 0, 0, 7); ctx.stroke();
+  ctx.restore();
+}
+
+// ---------------- Seitenleiste + Kopfzeile
+function renderUI() {
+  const st = state, top = $("top");
+  $("lobby").classList.toggle("hidden", st.phase !== "lobby");
+  $("url").textContent = st.join_url;
+  if (st.phase === "lobby") { top.textContent = "🐢 Turtle-Labyrinth – Anmeldung läuft"; top.style.borderColor = "#ccc"; }
+  else if (st.phase === "finished") {
+    top.textContent = "🏁 Spiel beendet! " + st.winners.map((c, i) => `${i + 1}. ${NAMES[c]}`).join("   ");
+    top.style.borderColor = "#333";
+  } else if (st.current) {
+    top.innerHTML = `Team <span style="color:${COLS[st.current]}">${NAMES[st.current]}</span> ist dran – es tippt: <u>${esc(st.typer || "")}</u>`;
+    top.style.borderColor = COLS[st.current];
+  }
+  $("side").innerHTML = ORDER.filter(c => st.teams[c].members.length).map(c => {
+    const t = st.teams[c];
+    const ms = t.members.map(m => m.name === t.next_typer && st.phase === "playing" ? `<b>✍️ ${esc(m.name)}</b>` : esc(m.name)).join("<br>");
+    let info = `${t.lines} Zeile${t.lines === 1 ? "" : "n"}`;
+    if (t.won) info += " · 🏆 im Ziel"; else if (t.crashed) info += " · 💥 Wand";
+    return `<div class="team ${st.current === c && st.phase === "playing" ? "cur" : ""}" style="border-color:${COLS[c]};color:${COLS[c]}">
+      <h3><span>Team ${NAMES[c]}</span><span>${t.place ? "🏆 " + t.place + "." : ""}</span></h3>
+      <div class="m">${ms}</div><div class="info">${info}</div></div>`;
+  }).join("");
+}
+
+async function poll() {
+  try {
+    const r = await fetch("/api/state");
+    state = await r.json();
+    if (shownRun === null) shownRun = state.run_id;                 // beim Laden nichts nachspielen
+    if (state.run_id !== shownRun) {
+      shownRun = state.run_id;
+      const lr = state.last_run;
+      if (lr && lr.run_id === state.run_id) startAnim(lr.team, state.teams[lr.team].path, lr);
+      else anim = null;
+    }
+    renderUI();
+  } catch (e) { $("top").textContent = "⚠️ Keine Verbindung zum Server"; }
+  setTimeout(poll, 700);
+}
+poll();
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>

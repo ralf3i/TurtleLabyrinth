@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Turtle-Labyrinth – Lehrer</title>
+<style>
+  * { box-sizing:border-box; }
+  body { margin:0; padding:20px; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background:#f2f3f5; color:#1d1d1f; }
+  h1 { margin:0 0 6px; } h2 { margin:24px 0 10px; font-size:20px; }
+  .bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  button { font-size:16px; padding:9px 14px; border:0; border-radius:10px; background:#333; color:#fff; cursor:pointer; }
+  button.light { background:#fff; color:#333; border:1px solid #bbb; }
+  button.danger { background:#c62828; }
+  input[type=number] { width:60px; font-size:16px; padding:6px; }
+  #info { margin:10px 0; font-size:18px; font-weight:600; }
+  #err { color:#c62828; font-weight:600; min-height:1.3em; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:14px; }
+  .team { background:#fff; border-radius:12px; border-top:8px solid; padding:12px; }
+  .team h3 { margin:0 0 6px; }
+  .team ul { margin:4px 0 8px; padding-left:18px; }
+  .team li button { font-size:12px; padding:2px 6px; margin-left:6px; background:#eee; color:#900; }
+  textarea { width:100%; height:180px; font:15px/1.4 ui-monospace, Menlo, Consolas, monospace; border:1px solid #ccc; border-radius:8px; padding:8px; }
+  .small { font-size:13px; color:#666; }
+</style>
+</head>
+<body>
+<h1>🐢 Turtle-Labyrinth – Lehrer-Steuerung</h1>
+<div class="small">Beamer: <a href="/beamer" target="_blank">/beamer</a> · Schüler-Adresse: <b id="url"></b></div>
+<div id="info"></div>
+<div class="bar">
+  <button onclick="act('start')">▶︎ Spiel starten (neu)</button>
+  <button onclick="act('skip')">⏭ Zug überspringen</button>
+  <button class="light" onclick="act('stop')">■ Spiel beenden</button>
+  <button class="light" onclick="act('lobby')">↺ Zurück zur Anmeldung (Code löschen)</button>
+</div>
+<h2>Labyrinth</h2>
+<div class="bar">
+  Spalten <input type="number" id="cols" value="8" min="3" max="20">
+  Zeilen <input type="number" id="rows" value="6" min="3" max="14">
+  Extra-Durchgänge <input type="number" id="extra" value="4" min="0" max="200">
+  <button onclick="newMaze()">🎲 Neues Labyrinth</button>
+  <span class="small">(setzt das Spiel zurück, Spieler bleiben)</span>
+</div>
+<div id="err"></div>
+<h2>Teams</h2>
+<div class="grid" id="teams"></div>
+<p><button class="danger" onclick="if(confirm('Alle Spieler entfernen?')) act('kickall')">Alle Spieler entfernen</button></p>
+<script>
+const NAMES = { rot:"Rot", gelb:"Gelb", gruen:"Grün", blau:"Blau" };
+const COLS  = { rot:"#e53935", gelb:"#f2b705", gruen:"#2e9d44", blau:"#1e6fd9" };
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]));
+let state = null; const versions = {};
+
+async function act(action, body) {
+  const r = await fetch("/api/admin/" + action, { method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify(body || {}) });
+  const j = await r.json();
+  $("err").textContent = j.ok ? "" : j.error;
+  poll(true);
+  return j;
+}
+function newMaze() {
+  if (state && state.phase === "playing" && !confirm("Laufendes Spiel abbrechen?")) return;
+  act("newmaze", { cols: $("cols").value, rows: $("rows").value, extra: $("extra").value });
+}
+async function saveCode(c) {
+  const j = await act("setcode", { color: c, code: $("code_" + c).value });
+  if (j.ok) delete versions[c];
+}
+
+function render() {
+  const st = state;
+  $("url").textContent = st.join_url;
+  const ph = { lobby:"Anmeldung", playing:"Spiel läuft", finished:"Spiel beendet" }[st.phase];
+  $("info").textContent = `${ph} · ${st.players.length} Spieler` +
+    (st.phase === "playing" ? ` · dran: Team ${NAMES[st.current]} (tippt: ${st.typer})` : "") +
+    (st.winners.length ? " · Ziel: " + st.winners.map(c => NAMES[c]).join(", ") : "");
+  const box = $("teams");
+  for (const c of Object.keys(NAMES)) {
+    let el = $("team_" + c);
+    if (!el) {
+      el = document.createElement("div"); el.className = "team"; el.id = "team_" + c; el.style.borderColor = COLS[c];
+      el.innerHTML = `<h3>Team ${NAMES[c]}</h3><ul id="ms_${c}"></ul>
+        <div class="small" id="inf_${c}"></div>
+        <textarea id="code_${c}" spellcheck="false"></textarea>
+        <button class="light" onclick="saveCode('${c}')">Code als Lehrer speichern</button>`;
+      box.appendChild(el);
+    }
+    const t = st.teams[c];
+    const players = st.players.filter(p => p.color === c).sort((a, b) => a.number - b.number);
+    $("ms_" + c).innerHTML = players.map(p =>
+      `<li>${esc(p.name)} (${p.number})${p.name === t.next_typer ? " ✍️" : ""}<button onclick="act('kick',{pid:'${p.pid}'})">entfernen</button></li>`).join("") || "<li><i>niemand</i></li>";
+    $("inf_" + c).textContent = `${t.lines} Zeilen · ${t.turns} Züge` + (t.won ? " · 🏆 im Ziel" : t.crashed ? ` · 💥 Wand (Zeile ${t.stop_line})` : "");
+    const ta = $("code_" + c);
+    if (versions[c] !== t.version && document.activeElement !== ta) { ta.value = t.code; versions[c] = t.version; }
+  }
+}
+let timer;
+async function poll() {
+  clearTimeout(timer);
+  try { state = await (await fetch("/api/state")).json(); render(); } catch (e) { $("info").textContent = "Keine Verbindung"; }
+  timer = setTimeout(poll, 1500);
+}
+poll();
+</script>
+</body>
+</html>

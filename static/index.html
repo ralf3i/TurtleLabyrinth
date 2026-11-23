@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Turtle-Labyrinth</title>
+<style>
+  :root { --rot:#e53935; --gelb:#f2b705; --gruen:#2e9d44; --blau:#1e6fd9; --team:#555; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background:#f2f3f5; color:#1d1d1f; }
+  .hidden { display:none !important; }
+  .card { max-width:520px; margin:40px auto; background:#fff; border-radius:16px; padding:28px; box-shadow:0 4px 20px #0001; }
+  h1 { margin:0 0 20px; font-size:28px; }
+  label, .lbl { display:block; font-weight:600; margin:18px 0 8px; }
+  input[type=text] { width:100%; font-size:20px; padding:10px 12px; border:2px solid #ccc; border-radius:10px; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; }
+  .colorBtn { flex:1; min-width:90px; height:60px; border:4px solid transparent; border-radius:12px; color:#fff; font-size:18px; font-weight:700; cursor:pointer; }
+  .colorBtn.sel { border-color:#111; transform:scale(1.05); }
+  .numBtn { width:48px; height:48px; font-size:20px; font-weight:700; border:2px solid #ccc; border-radius:10px; background:#fff; cursor:pointer; }
+  .numBtn.sel { background:#111; color:#fff; border-color:#111; }
+  .big { width:100%; margin-top:24px; font-size:22px; padding:14px; border:0; border-radius:12px; background:#111; color:#fff; font-weight:700; cursor:pointer; }
+  .err { color:#c62828; margin-top:12px; font-weight:600; }
+
+  #game { max-width:900px; margin:0 auto; padding:16px; }
+  header { background:var(--team); color:#fff; border-radius:14px; padding:14px 18px; display:flex; align-items:center; gap:14px; flex-wrap:wrap; }
+  header h2 { margin:0; font-size:26px; }
+  header .members { flex:1; font-size:15px; opacity:.95; }
+  header button { background:#fff3; color:#fff; border:0; border-radius:8px; padding:6px 10px; cursor:pointer; }
+  #banner { margin:14px 0; padding:16px; border-radius:14px; font-size:22px; font-weight:700; text-align:center; background:#fff; border:3px solid #ddd; }
+  #banner.mine { border-color:var(--team); background:#fff; animation: pulse 1.2s infinite alternate; }
+  @keyframes pulse { from { box-shadow:0 0 0 0 #0000; } to { box-shadow:0 0 0 8px color-mix(in srgb, var(--team) 35%, transparent); } }
+  .editor { display:flex; background:#1e1e24; border-radius:12px; overflow:hidden; height:52vh; min-height:260px; border:3px solid #1e1e24; }
+  .editor.active { border-color:var(--team); }
+  #gutter { width:48px; padding:12px 8px 12px 0; text-align:right; color:#777; font:18px/1.5 ui-monospace, Menlo, Consolas, monospace; overflow:hidden; white-space:pre; background:#17171c; user-select:none; }
+  #gutter .bad { color:#fff; background:#c62828; }
+  #code { flex:1; resize:none; border:0; outline:0; padding:12px; background:transparent; color:#f0f0f0; font:18px/1.5 ui-monospace, Menlo, Consolas, monospace; tab-size:4; }
+  #code[readonly] { color:#aaa; }
+  .buttons { display:flex; gap:10px; margin-top:12px; }
+  #submit { flex:1; font-size:22px; padding:14px; border:0; border-radius:12px; background:var(--team); color:#fff; font-weight:800; cursor:pointer; }
+  #submit:disabled { opacity:.35; cursor:default; }
+  #undo { font-size:16px; padding:10px 14px; border:2px solid #bbb; background:#fff; border-radius:12px; cursor:pointer; }
+  #msg { margin-top:12px; font-size:18px; font-weight:600; min-height:1.5em; }
+  #msg.bad { color:#c62828; } #msg.good { color:#2e7d32; }
+  #status { margin-top:6px; font-size:16px; color:#444; }
+  details { margin-top:16px; background:#fff; border-radius:12px; padding:12px 16px; }
+  summary { font-weight:700; cursor:pointer; }
+  details code { background:#eee; padding:1px 5px; border-radius:4px; }
+  details li { margin:4px 0; }
+  #offline { position:fixed; bottom:10px; left:50%; transform:translateX(-50%); background:#c62828; color:#fff; padding:8px 16px; border-radius:8px; }
+</style>
+</head>
+<body>
+
+<div id="join" class="card hidden">
+  <h1>🐢 Turtle-Labyrinth</h1>
+  <label for="name">Dein Name</label>
+  <input type="text" id="name" maxlength="20" autocomplete="off">
+  <div class="lbl">Farbe deiner UNO-Karte</div>
+  <div class="row" id="colors"></div>
+  <div class="lbl">Zahl auf deiner Karte</div>
+  <div class="row" id="numbers"></div>
+  <button class="big" id="joinBtn">Los geht's!</button>
+  <div class="err" id="joinMsg"></div>
+</div>
+
+<div id="game" class="hidden">
+  <header>
+    <h2 id="teamName"></h2>
+    <div class="members" id="members"></div>
+    <button id="leave" title="Abmelden">abmelden</button>
+  </header>
+  <div id="banner"></div>
+  <div class="editor" id="editorBox">
+    <div id="gutter"></div>
+    <textarea id="code" spellcheck="false" wrap="off" autocapitalize="off" autocomplete="off"></textarea>
+  </div>
+  <div class="buttons">
+    <button id="submit" disabled>Absenden</button>
+    <button id="undo">Änderungen verwerfen</button>
+  </div>
+  <div id="msg"></div>
+  <div id="status"></div>
+  <details>
+    <summary>Regeln &amp; Befehle</summary>
+    <ul>
+      <li>Wenn ihr dran seid, dürft ihr <b>genau eine neue Zeile</b> einfügen – irgendwo im Code.</li>
+      <li>Einrückungen dürft ihr dabei beliebig ändern (Tab = einrücken, Shift+Tab = ausrücken, auch für mehrere markierte Zeilen).</li>
+      <li>Nach dem Absenden fährt eure Turtle das <b>ganze</b> Programm von vorne – schaut auf den Beamer!</li>
+    </ul>
+    <ul>
+      <li><code>forward(50)</code> – 50 Schritte vorwärts (ein Feld ist 50 groß)</li>
+      <li><code>back(50)</code> – rückwärts</li>
+      <li><code>left(90)</code> / <code>right(90)</code> – drehen</li>
+      <li><code>repeat 4:</code> – die eingerückten Zeilen darunter 4-mal wiederholen</li>
+      <li>Variablen gehen auch: <code>s = 50</code> … <code>forward(s)</code></li>
+    </ul>
+  </details>
+</div>
+<div id="offline" class="hidden">Keine Verbindung zum Server …</div>
+
+<script>
+const NAMES = { rot:"Rot", gelb:"Gelb", gruen:"Grün", blau:"Blau" };
+const COLS  = { rot:"#e53935", gelb:"#f2b705", gruen:"#2e9d44", blau:"#1e6fd9" };
+const $ = id => document.getElementById(id);
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} },
+  del(k) { try { localStorage.removeItem(k); } catch (e) {} },
+};
+let pid = store.get("tl_pid") || "";
+let state = null, baseVersion = null, serverCode = "", myTurn = false, errLine = null;
+let selColor = null, selNum = null;
+
+async function api(path, body) {
+  const opt = body ? { method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify(body) } : {};
+  const r = await fetch(path, opt);
+  return r.json();
+}
+
+// ---------- Anmeldung
+for (const c of Object.keys(NAMES)) {
+  const b = document.createElement("button");
+  b.className = "colorBtn"; b.textContent = NAMES[c]; b.style.background = COLS[c];
+  b.onclick = () => { selColor = c; document.querySelectorAll(".colorBtn").forEach(x => x.classList.toggle("sel", x === b)); };
+  $("colors").appendChild(b);
+}
+for (let n = 0; n <= 9; n++) {
+  const b = document.createElement("button");
+  b.className = "numBtn"; b.textContent = n;
+  b.onclick = () => { selNum = n; document.querySelectorAll(".numBtn").forEach(x => x.classList.toggle("sel", x === b)); };
+  $("numbers").appendChild(b);
+}
+$("name").value = store.get("tl_name") || "";
+// Farbe und Zahl vom letzten Spiel vorauswählen (können geändert werden)
+{
+  const c = store.get("tl_color"), n = store.get("tl_num");
+  const ci = Object.keys(NAMES).indexOf(c);
+  if (ci >= 0) document.querySelectorAll(".colorBtn")[ci].click();
+  if (n !== null && /^\d$/.test(n)) document.querySelectorAll(".numBtn")[+n].click();
+}
+$("joinBtn").onclick = async () => {
+  const name = $("name").value.trim();
+  const r = await api("/api/join", { pid, name, color: selColor, number: selNum });
+  if (!r.ok) { $("joinMsg").textContent = r.error; return; }
+  pid = r.pid; store.set("tl_pid", pid); store.set("tl_name", name);
+  store.set("tl_color", selColor); store.set("tl_num", String(selNum));
+  baseVersion = null; poll(true);
+};
+$("leave").onclick = () => {
+  if (!confirm("Wirklich abmelden? (Du kannst dich danach neu anmelden.)")) return;
+  pid = ""; store.del("tl_pid"); baseVersion = null; render();
+};
+
+// ---------- Editor
+const code = $("code"), gutter = $("gutter");
+function updateGutter() {
+  const n = Math.max(code.value.split("\n").length, 1);
+  let html = "";
+  for (let i = 1; i <= n; i++) html += (i === errLine ? `<span class="bad">${i}</span>` : i) + "\n";
+  gutter.innerHTML = html;
+  gutter.scrollTop = code.scrollTop;
+}
+code.addEventListener("scroll", () => gutter.scrollTop = code.scrollTop);
+code.addEventListener("input", () => { errLine = null; updateGutter(); });
+
+function replaceRange(txt, a, b, select) {
+  code.focus();
+  code.setSelectionRange(a, b);
+  if (!document.execCommand("insertText", false, txt)) code.setRangeText(txt, a, b, "end");
+  if (select) code.setSelectionRange(a, a + txt.length);
+  updateGutter();
+}
+code.addEventListener("keydown", e => {
+  if (code.readOnly) return;
+  const v = code.value, s = code.selectionStart, en = code.selectionEnd;
+  const ls = v.lastIndexOf("\n", s - 1) + 1;
+  if (e.key === "Tab") {
+    e.preventDefault();
+    const multi = v.slice(s, en).includes("\n");
+    if (!multi && !e.shiftKey) { replaceRange("    ", s, en); return; }
+    let le = v.indexOf("\n", en > s ? en - 1 : en); if (le < 0) le = v.length;
+    const lines = v.slice(ls, le).split("\n").map(l => e.shiftKey ? l.replace(/^ {1,4}/, "") : "    " + l);
+    replaceRange(lines.join("\n"), ls, le, multi);
+  } else if (e.key === "Enter") {
+    e.preventDefault();
+    const line = v.slice(ls, s);
+    let ind = line.match(/^\s*/)[0];
+    if (/:\s*$/.test(line)) ind += "    ";
+    replaceRange("\n" + ind, s, en);
+  }
+});
+
+// gleiche Regel wie am Server, damit es sofort eine Rückmeldung gibt
+const sig = c => c.split("\n").map(l => l.replace(/\s+/g, "")).filter(l => l);
+function checkOneLine(oldC, newC) {
+  const a = sig(oldC), b = sig(newC);
+  if (b.length === a.length) return "Ihr müsst genau eine neue Zeile hinzufügen";
+  if (b.length < a.length) return "Ihr habt Zeilen gelöscht – das ist nicht erlaubt";
+  if (b.length > a.length + 1) return `Nur EINE neue Zeile ist erlaubt (ihr habt ${b.length - a.length})`;
+  for (let i = 0; i < b.length; i++) {
+    const rest = b.slice(0, i).concat(b.slice(i + 1));
+    if (rest.every((x, j) => x === a[j])) return null;
+  }
+  return "Bestehende Zeilen dürfen nicht verändert werden (nur die Einrückung)";
+}
+function setMsg(text, kind) { $("msg").textContent = text || ""; $("msg").className = kind || ""; }
+
+$("submit").onclick = async () => {
+  const problem = checkOneLine(serverCode, code.value);
+  if (problem) { setMsg(problem, "bad"); return; }
+  $("submit").disabled = true;
+  const r = await api("/api/submit", { pid, code: code.value, version: baseVersion });
+  if (r.ok) { setMsg(r.msg, "good"); errLine = null; }
+  else { errLine = r.line || null; setMsg((r.line ? `Zeile ${r.line}: ` : "") + r.error, "bad"); updateGutter(); }
+  poll(true);
+};
+$("undo").onclick = () => { code.value = serverCode; errLine = null; updateGutter(); setMsg(""); };
+
+// ---------- Anzeige
+function render() {
+  const me = state && state.me && pid ? state.me : null;
+  $("join").classList.toggle("hidden", !!me);
+  $("game").classList.toggle("hidden", !me);
+  if (!me) return;
+  const color = me.color, team = state.teams[color];
+  document.documentElement.style.setProperty("--team", COLS[color]);
+  document.title = "Team " + NAMES[color];
+  $("teamName").textContent = "Team " + NAMES[color];
+  $("members").innerHTML = team.members.map(m =>
+    `${m.name === team.next_typer ? "✍️ <b>" : ""}${esc(m.name)} (${m.number})${m.name === team.next_typer ? "</b>" : ""}`).join(" · ");
+
+  myTurn = state.phase === "playing" && state.current === color;
+  const banner = $("banner");
+  banner.classList.toggle("mine", myTurn);
+  if (state.phase === "lobby") banner.textContent = "Warte auf den Start …";
+  else if (state.phase === "finished") banner.textContent = "Spiel beendet!";
+  else if (team.won) banner.textContent = `🏆 Ihr seid im Ziel – Platz ${team.place}!`;
+  else if (myTurn) banner.innerHTML = `Ihr seid dran! Es tippt: <u>${esc(state.typer || "")}</u>`;
+  else banner.textContent = `Team ${NAMES[state.current] || "?"} ist dran …`;
+
+  if (team.version !== baseVersion) {        // neuer Stand vom Server
+    baseVersion = team.version; serverCode = team.code;
+    code.value = team.code; updateGutter();
+  }
+  code.readOnly = !myTurn;
+  $("editorBox").classList.toggle("active", myTurn);
+  $("submit").disabled = !myTurn;
+  $("undo").disabled = !myTurn;
+
+  let st = `${team.lines} Zeile${team.lines === 1 ? "" : "n"} Code.`;
+  if (team.won) st += " 🏆 Eure Turtle ist im Ziel!";
+  else if (team.crashed) st += ` 💥 Eure Turtle ist zuletzt gegen eine Wand gefahren${team.stop_line ? " (bei Zeile " + team.stop_line + ")" : ""}.`;
+  $("status").textContent = st;
+}
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]));
+
+let timer = null;
+async function poll(once) {
+  clearTimeout(timer);
+  try {
+    state = await api("/api/state?pid=" + encodeURIComponent(pid));
+    $("offline").classList.add("hidden");
+    render();
+  } catch (e) { $("offline").classList.remove("hidden"); }
+  timer = setTimeout(poll, 800);
+}
+poll();
+</script>
+</body>
+</html>
