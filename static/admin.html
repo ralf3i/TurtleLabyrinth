@@ -34,6 +34,11 @@
   <button class="light" onclick="act('stop')">■ Spiel beenden</button>
   <button class="light" onclick="act('lobby')">↺ Zurück zur Anmeldung (Code löschen)</button>
 </div>
+<div class="bar" style="margin-top:10px">
+  ⏱ Zeit pro Zug <input type="number" id="secs" min="0" max="600"> Sekunden
+  <button class="light" onclick="act('settimer', { seconds: $('secs').value })">übernehmen</button>
+  <span class="small">(0 = kein Zeitlimit · der laufende Zug beginnt neu)</span>
+</div>
 <h2>Labyrinth</h2>
 <div class="bar">
   Spalten <input type="number" id="cols" value="8" min="3" max="20">
@@ -72,9 +77,11 @@ async function saveCode(c) {
 function render() {
   const st = state;
   $("url").textContent = st.join_url;
+  if (document.activeElement !== $("secs")) $("secs").value = st.turn_seconds;
   const ph = { lobby:"Anmeldung", playing:"Spiel läuft", finished:"Spiel beendet" }[st.phase];
   $("info").textContent = `${ph} · ${st.players.length} Spieler` +
     (st.phase === "playing" ? ` · dran: Team ${NAMES[st.current]} (tippt: ${st.typer})` : "") +
+    (st.time_left !== null ? ` · ⏱ ${st.time_left} s` : "") +
     (st.winners.length ? " · Ziel: " + st.winners.map(c => NAMES[c]).join(", ") : "");
   const box = $("teams");
   for (const c of Object.keys(NAMES)) {

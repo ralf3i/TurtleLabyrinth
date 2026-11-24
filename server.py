@@ -17,6 +17,7 @@ import re
 import socket
 import sys
 import threading
+import time
 import uuid
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -30,6 +31,7 @@ DEFAULT_COLS, DEFAULT_ROWS = 8, 6
 DEFAULT_EXTRA = 4              # zusätzliche Durchgänge -> mehrere moegliche Wege
 MAX_MOVES = 400                # max. Bewegungen/Drehungen pro Fahrt
 MAX_STEPS = 20000              # max. ausgeführte Anweisungen (gegen Endlosschleifen)
+TURN_SECONDS = 60               # Zeit pro Zug in Sekunden (0 = kein Zeitlimit), in /admin änderbar
 COLORS = ["rot", "gelb", "gruen", "blau"]
 STATIC = Path(__file__).parent / "static"
 PLAYER_LOG = Path(__file__).parent / "spieler.csv"   # jede Anmeldung wird hier angehängt
@@ -345,6 +347,12 @@ STMTS = (ast.Expr, ast.Import, ast.ImportFrom, ast.Pass, ast.Assign, ast.AugAssi
 
 def static_check(tree):
     """Prüft auch Zeilen, die (z.B. wegen eines Wand-Crashs) gar nicht ausgeführt werden."""
+    lines_used = set()
+    for n in ast.walk(tree):                    # nur ein Befehl pro Zeile (kein ; und kein "repeat 4: fd(50)")
+        if isinstance(n, ast.stmt):
+            if n.lineno in lines_used:
+                return "Nur ein Befehl pro Zeile (kein ; und nichts hinter dem ':')", n.lineno
+            lines_used.add(n.lineno)
     known = set()
     for n in ast.walk(tree):
         if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store):
@@ -378,6 +386,9 @@ def run_program(code, maze):
             if not m.group(2):
                 return {"ok": False, "error": "repeat braucht eine Anzahl, z.B.  repeat 4:", "line": i + 1}
             line = f"{m.group(1)}for _wh in range({m.group(2)}):"
+        elif re.match(r"^\s*repeat\b[^:#]*:\s*[^\s#]", line):
+            return {"ok": False, "error": "Nur ein Befehl pro Zeile (kein ; und nichts hinter dem ':')",
+                    "line": i + 1}
         lines.append(line)
     try:
         tree = ast.parse("\n".join(lines))
@@ -404,21 +415,33 @@ def run_program(code, maze):
 
 # ----------------------------------------------------------------- Regel: genau eine neue Zeile
 def sig(code):
-    return [re.sub(r"\s+", "", l) for l in code.split("\n") if l.strip()]
+    """Code ohne Einrückung, Leerzeichen und Kommentare - nur das zählt als Veränderung."""
+    out = []
+    for l in code.split("\n"):
+        l = re.sub(r"\s+", "", l.split("#", 1)[0])
+        if l:
+            out.append(l)
+    return out
 
 
 def check_one_line(old, new):
+    """Erlaubt: genau eine Zeile neu ODER genau eine Zeile geändert. Einrückung zählt nicht."""
     a, b = sig(old), sig(new)
-    if len(b) == len(a):
-        return "Ihr müsst genau eine neue Zeile hinzufügen"
     if len(b) < len(a):
         return "Ihr habt Zeilen gelöscht - das ist nicht erlaubt"
     if len(b) > len(a) + 1:
         return f"Nur EINE neue Zeile ist erlaubt (ihr habt {len(b) - len(a)})"
-    for i in range(len(b)):
-        if b[:i] + b[i + 1:] == a:
-            return None
-    return "Bestehende Zeilen dürfen nicht verändert werden (nur die Einrückung)"
+    if len(b) == len(a) + 1:                     # eine Zeile eingefügt?
+        for i in range(len(b)):
+            if b[:i] + b[i + 1:] == a:
+                return None
+        return "Neue Zeile UND geänderte Zeile geht nicht - nur eines von beiden"
+    changed = sum(x != y for x, y in zip(a, b))  # gleich viele Zeilen: eine geändert?
+    if changed == 0:
+        return "Ihr müsst eine Zeile hinzufügen oder eine Zeile ändern (Kommentare zählen nicht)"
+    if changed > 1:
+        return f"Nur EINE Zeile darf geändert werden (ihr habt {changed} geändert)"
+    return None
 
 
 def normalize(code):
@@ -436,7 +459,8 @@ def new_team():
 
 S = {"phase": "lobby", "maze": make_maze(DEFAULT_COLS, DEFAULT_ROWS, DEFAULT_EXTRA),
      "players": {}, "teams": {c: new_team() for c in COLORS}, "order": [], "turn_idx": 0,
-     "run_id": 0, "last_run": None, "winners": [], "join_url": ""}
+     "run_id": 0, "last_run": None, "winners": [], "join_url": "",
+     "turn_seconds": TURN_SECONDS, "turn_started": 0.0, "timeout": None, "timeout_id": 0}
 
 
 def members(color):
@@ -455,7 +479,17 @@ def current_team():
     return S["order"][S["turn_idx"] % len(S["order"])]
 
 
-def advance_turn():
+def anim_seconds(path):
+    """So lange zeigt der Beamer die Fahrt (gleiche Formel wie in beamer.html)."""
+    total = 0.0
+    for a, b in zip(path, path[1:]):
+        total += math.hypot(b[0] - a[0], b[1] - a[1]) / 160 + abs(b[2] - a[2]) / 540
+    return min(total, 10.0)
+
+
+def advance_turn(delay=0.0):
+    """Nächstes Team ist dran. delay: Sekunden, bevor dessen Zeit zu laufen beginnt."""
+    S["turn_started"] = time.time() + delay
     order = S["order"]
     for _ in range(len(order)):
         S["turn_idx"] = (S["turn_idx"] + 1) % len(order)
@@ -463,6 +497,32 @@ def advance_turn():
         if not S["teams"][c]["won"] and members(c):
             return
     S["phase"] = "finished"
+
+
+def check_timeout():
+    if S["phase"] != "playing" or S["turn_seconds"] <= 0:
+        return
+    if time.time() > S["turn_started"] + S["turn_seconds"]:
+        cur = current_team()
+        if cur:
+            S["teams"][cur]["turns"] += 1      # beim nächsten Mal tippt jemand anderer
+            S["timeout_id"] += 1
+            S["timeout"] = {"team": cur, "id": S["timeout_id"]}
+            advance_turn()
+
+
+def timeout_loop():
+    while True:
+        time.sleep(0.5)
+        with lock:
+            check_timeout()
+
+
+def time_left():
+    if S["phase"] != "playing" or S["turn_seconds"] <= 0:
+        return None
+    left = S["turn_started"] + S["turn_seconds"] - time.time()
+    return max(0, min(S["turn_seconds"], math.ceil(left)))
 
 
 def reset_teams():
@@ -488,7 +548,8 @@ def public_state(pid, admin):
     out = {"phase": S["phase"], "join_url": S["join_url"], "maze": S["maze"], "teams": teams,
            "current": cur, "typer": next_typer(cur) if cur else None, "order": S["order"],
            "winners": S["winners"], "run_id": S["run_id"], "last_run": S["last_run"], "admin": admin,
-           "me": dict(me, pid=pid) if me else None}
+           "me": dict(me, pid=pid) if me else None,
+           "turn_seconds": S["turn_seconds"], "time_left": time_left(), "timeout": S["timeout"]}
     if admin:
         out["players"] = [dict(p, pid=k) for k, p in S["players"].items()]
     return out
@@ -556,7 +617,7 @@ def do_submit(body):
     S["last_run"] = {"team": color, "run_id": S["run_id"], "crashed": res["crashed"], "won": res["won"]}
     if res["won"] and color not in S["winners"]:
         S["winners"].append(color)
-    advance_turn()
+    advance_turn(anim_seconds(res["path"]))   # Zeit läuft erst nach der Animation am Beamer
     if res["won"]:
         msg = "Ziel erreicht!"
     elif res["crashed"]:
@@ -573,11 +634,18 @@ def do_admin(action, body):
         if not S["order"]:
             return {"ok": False, "error": "Noch niemand angemeldet"}
         S["phase"] = "playing"
+        S["turn_started"] = time.time()
     elif action == "skip":
         cur = current_team()
         if cur:
             S["teams"][cur]["turns"] += 1
             advance_turn()
+    elif action == "settimer":
+        try:
+            S["turn_seconds"] = max(0, min(600, int(body.get("seconds", TURN_SECONDS))))
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "Ungültige Sekundenzahl"}
+        S["turn_started"] = time.time()          # laufender Zug beginnt neu
     elif action == "stop":
         S["phase"] = "finished"
     elif action == "lobby":
@@ -692,6 +760,7 @@ if __name__ == "__main__":
     print(f"  Beamer:  http://localhost:{port}/beamer")
     print(f"  Lehrer:  http://localhost:{port}/admin")
     print("Beenden mit Strg+C")
+    threading.Thread(target=timeout_loop, daemon=True).start()
     try:
         ThreadingHTTPServer(("", port), Handler).serve_forever()
     except KeyboardInterrupt:

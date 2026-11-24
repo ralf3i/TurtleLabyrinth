@@ -22,7 +22,7 @@
   #lobby { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; background:#f5f3eef2; gap:18px; }
   #lobby .url { font-size:56px; font-weight:800; background:#fff; padding:14px 30px; border-radius:16px; box-shadow:0 4px 20px #0002; font-family:ui-monospace, Menlo, monospace; }
   #lobby .hint { font-size:26px; color:#555; }
-  #pop { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); font-size:72px; font-weight:900; background:#fff; padding:20px 40px; border-radius:24px; box-shadow:0 8px 40px #0004; pointer-events:none; transition:opacity .4s; }
+  #pop { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); font-size:min(72px, 6vw); white-space:nowrap; font-weight:900; background:#fff; padding:20px 40px; border-radius:24px; box-shadow:0 8px 40px #0004; pointer-events:none; transition:opacity .4s; }
   .hidden { display:none !important; }
 </style>
 </head>
@@ -47,7 +47,7 @@ const ORDER = ["rot", "gelb", "gruen", "blau"];
 const SPEED = 160, TURN_SPEED = 540, MAX_ANIM = 10;   // px/s, Grad/s, max. Sekunden
 const $ = id => document.getElementById(id);
 const cv = $("cv"), ctx = cv.getContext("2d");
-let state = null, shownRun = null, anim = null, popTimer = null;
+let state = null, shownRun = null, shownTimeout = null, anim = null, popTimer = null;
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]));
 
 // ---------------- Animation einer Fahrt
@@ -167,7 +167,10 @@ function renderUI() {
     top.textContent = "🏁 Spiel beendet! " + st.winners.map((c, i) => `${i + 1}. ${NAMES[c]}`).join("   ");
     top.style.borderColor = "#333";
   } else if (st.current) {
-    top.innerHTML = `Team <span style="color:${COLS[st.current]}">${NAMES[st.current]}</span> ist dran – es tippt: <u>${esc(st.typer || "")}</u>`;
+    const tl = st.time_left;
+    const clock = tl === null ? "" :
+      ` <span style="margin-left:24px;padding:2px 14px;border-radius:10px;background:${tl <= 10 ? "#c62828" : "#333"};color:#fff">⏱ ${tl}</span>`;
+    top.innerHTML = `Team <span style="color:${COLS[st.current]}">${NAMES[st.current]}</span> ist dran – es tippt: <u>${esc(st.typer || "")}</u>${clock}`;
     top.style.borderColor = COLS[st.current];
   }
   $("side").innerHTML = ORDER.filter(c => st.teams[c].members.length).map(c => {
@@ -185,6 +188,10 @@ async function poll() {
   try {
     const r = await fetch("/api/state");
     state = await r.json();
+    const toId = state.timeout ? state.timeout.id : 0;
+    if (shownTimeout !== null && toId !== shownTimeout && state.timeout)
+      showPop(`⏰ Zeit um – Team ${NAMES[state.timeout.team]}`);
+    shownTimeout = toId;
     if (shownRun === null) shownRun = state.run_id;                 // beim Laden nichts nachspielen
     if (state.run_id !== shownRun) {
       shownRun = state.run_id;

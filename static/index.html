@@ -83,7 +83,9 @@
   <details>
     <summary>Regeln &amp; Befehle</summary>
     <ul>
-      <li>Wenn ihr dran seid, dürft ihr <b>genau eine neue Zeile</b> einfügen – irgendwo im Code.</li>
+      <li>Wenn ihr dran seid, dürft ihr <b>genau eine neue Zeile</b> einfügen – irgendwo im Code – <b>oder genau eine bestehende Zeile ändern</b>.</li>
+      <li>Pro Zeile nur <b>ein</b> Befehl – kein <code>;</code> und nichts hinter dem <code>:</code> von <code>repeat</code>.</li>
+      <li>Kommentare (<code># …</code>) dürft ihr immer schreiben oder ändern – sie zählen nicht als Zeile.</li>
       <li>Einrückungen dürft ihr dabei beliebig ändern (Tab = einrücken, Shift+Tab = ausrücken, auch für mehrere markierte Zeilen).</li>
       <li>Nach dem Absenden fährt eure Turtle das <b>ganze</b> Programm von vorne – schaut auf den Beamer!</li>
     </ul>
@@ -191,17 +193,23 @@ code.addEventListener("keydown", e => {
 });
 
 // gleiche Regel wie am Server, damit es sofort eine Rückmeldung gibt
-const sig = c => c.split("\n").map(l => l.replace(/\s+/g, "")).filter(l => l);
+// Code ohne Einrückung, Leerzeichen und Kommentare - nur das zählt als Veränderung
+const sig = c => c.split("\n").map(l => l.split("#")[0].replace(/\s+/g, "")).filter(l => l);
 function checkOneLine(oldC, newC) {
   const a = sig(oldC), b = sig(newC);
-  if (b.length === a.length) return "Ihr müsst genau eine neue Zeile hinzufügen";
   if (b.length < a.length) return "Ihr habt Zeilen gelöscht – das ist nicht erlaubt";
   if (b.length > a.length + 1) return `Nur EINE neue Zeile ist erlaubt (ihr habt ${b.length - a.length})`;
-  for (let i = 0; i < b.length; i++) {
-    const rest = b.slice(0, i).concat(b.slice(i + 1));
-    if (rest.every((x, j) => x === a[j])) return null;
+  if (b.length === a.length + 1) {               // eine Zeile eingefügt?
+    for (let i = 0; i < b.length; i++) {
+      const rest = b.slice(0, i).concat(b.slice(i + 1));
+      if (rest.every((x, j) => x === a[j])) return null;
+    }
+    return "Neue Zeile UND geänderte Zeile geht nicht – nur eines von beiden";
   }
-  return "Bestehende Zeilen dürfen nicht verändert werden (nur die Einrückung)";
+  const changed = a.filter((x, j) => x !== b[j]).length;   // eine Zeile geändert?
+  if (changed === 0) return "Ihr müsst eine Zeile hinzufügen oder eine Zeile ändern (Kommentare zählen nicht)";
+  if (changed > 1) return `Nur EINE Zeile darf geändert werden (ihr habt ${changed} geändert)`;
+  return null;
 }
 function setMsg(text, kind) { $("msg").textContent = text || ""; $("msg").className = kind || ""; }
 
@@ -235,8 +243,16 @@ function render() {
   if (state.phase === "lobby") banner.textContent = "Warte auf den Start …";
   else if (state.phase === "finished") banner.textContent = "Spiel beendet!";
   else if (team.won) banner.textContent = `🏆 Ihr seid im Ziel – Platz ${team.place}!`;
-  else if (myTurn) banner.innerHTML = `Ihr seid dran! Es tippt: <u>${esc(state.typer || "")}</u>`;
+  else if (myTurn) banner.innerHTML = `Ihr seid dran! Es tippt: <u>${esc(state.typer || "")}</u>` +
+    (state.time_left !== null ? ` <span style="color:${state.time_left <= 10 ? "#c62828" : "inherit"}">· noch ${state.time_left} s</span>` : "");
   else banner.textContent = `Team ${NAMES[state.current] || "?"} ist dran …`;
+
+  // eigener Zug ist wegen Zeitablauf verfallen
+  const to = state.timeout;
+  if (to && to.id !== seenTimeout) {
+    if (seenTimeout !== null && to.team === color) setMsg("⏰ Zeit abgelaufen – euer Zug ist verfallen.", "bad");
+    seenTimeout = to.id;
+  } else if (!to) seenTimeout = 0;
 
   if (team.version !== baseVersion) {        // neuer Stand vom Server
     baseVersion = team.version; serverCode = team.code;
@@ -254,7 +270,7 @@ function render() {
 }
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]));
 
-let timer = null;
+let timer = null, seenTimeout = null;
 async function poll(once) {
   clearTimeout(timer);
   try {
