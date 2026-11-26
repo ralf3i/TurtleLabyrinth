@@ -110,6 +110,7 @@ const store = {
   del(k) { try { localStorage.removeItem(k); } catch (e) {} },
 };
 let pid = store.get("tl_pid") || "";
+let rid = store.get("tl_rid") || "";      // Anmeldung, die auf Freigabe durch den Lehrer wartet
 let state = null, baseVersion = null, serverCode = "", myTurn = false, errLine = null;
 let selColor = null, selNum = null;
 
@@ -143,11 +144,28 @@ $("name").value = store.get("tl_name") || "";
 $("joinBtn").onclick = async () => {
   const name = $("name").value.trim();
   const r = await api("/api/join", { pid, name, color: selColor, number: selNum });
-  if (!r.ok) { $("joinMsg").textContent = r.error; return; }
-  pid = r.pid; store.set("tl_pid", pid); store.set("tl_name", name);
-  store.set("tl_color", selColor); store.set("tl_num", String(selNum));
+  if (r.ok || r.pending) {
+    store.set("tl_name", name); store.set("tl_color", selColor); store.set("tl_num", String(selNum));
+  }
+  if (r.pending) { rid = r.rid; store.set("tl_rid", rid); joinMsg(r.error, false); return; }
+  if (!r.ok) { joinMsg(r.error, true); return; }
+  pid = r.pid; store.set("tl_pid", pid); rid = ""; store.del("tl_rid"); joinMsg("");
   baseVersion = null; poll(true);
 };
+function joinMsg(text, bad) {
+  $("joinMsg").textContent = text || "";
+  $("joinMsg").style.color = bad ? "#c62828" : "#1e6fd9";
+}
+// wartende Anmeldung: wurde sie freigegeben oder abgelehnt?
+function checkRequest() {
+  if (!rid || !state || !state.request) return;
+  const st = state.request.status;
+  if (st === "pending") { joinMsg("⏳ Das Spiel läuft schon – warte, bis dich der Lehrer freigibt …", false); return; }
+  rid = ""; store.del("tl_rid");
+  if (st === "approved") { pid = state.request.pid; store.set("tl_pid", pid); joinMsg(""); baseVersion = null; poll(true); }
+  else if (st === "rejected") joinMsg("Deine Anmeldung wurde vom Lehrer abgelehnt.", true);
+  else joinMsg("Bitte melde dich nochmal an.", true);
+}
 $("leave").onclick = () => {
   if (!confirm("Wirklich abmelden? (Du kannst dich danach neu anmelden.)")) return;
   pid = ""; store.del("tl_pid"); baseVersion = null; render();
@@ -226,6 +244,7 @@ $("undo").onclick = () => { code.value = serverCode; errLine = null; updateGutte
 
 // ---------- Anzeige
 function render() {
+  checkRequest();
   const me = state && state.me && pid ? state.me : null;
   $("join").classList.toggle("hidden", !!me);
   $("game").classList.toggle("hidden", !me);
@@ -274,7 +293,7 @@ let timer = null, seenTimeout = null;
 async function poll(once) {
   clearTimeout(timer);
   try {
-    state = await api("/api/state?pid=" + encodeURIComponent(pid));
+    state = await api("/api/state?pid=" + encodeURIComponent(pid) + "&rid=" + encodeURIComponent(rid));
     $("offline").classList.add("hidden");
     render();
   } catch (e) { $("offline").classList.remove("hidden"); }

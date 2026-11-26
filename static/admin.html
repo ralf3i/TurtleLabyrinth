@@ -14,6 +14,7 @@
   button.danger { background:#c62828; }
   input[type=number] { width:60px; font-size:16px; padding:6px; }
   #info { margin:10px 0; font-size:18px; font-weight:600; }
+  .hidden { display:none; }
   #err { color:#c62828; font-weight:600; min-height:1.3em; }
   .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:14px; }
   .team { background:#fff; border-radius:12px; border-top:8px solid; padding:12px; }
@@ -22,12 +23,21 @@
   .team li button { font-size:12px; padding:2px 6px; margin-left:6px; background:#eee; color:#900; }
   textarea { width:100%; height:180px; font:15px/1.4 ui-monospace, Menlo, Consolas, monospace; border:1px solid #ccc; border-radius:8px; padding:8px; }
   .small { font-size:13px; color:#666; }
+  #reqBox { background:#fff8e1; border:3px solid #f2b705; border-radius:12px; padding:12px 16px; margin:10px 0; }
+  #reqBox h2 { margin:0 0 8px; }
+  .req { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:8px 0; border-top:1px solid #f0e0a0; }
+  .req:first-of-type { border-top:0; }
+  .req .chip { width:18px; height:18px; border-radius:50%; }
+  .req .who { font-size:18px; font-weight:700; }
+  .req .warn { color:#c62828; font-weight:600; width:100%; }
+  button.ok { background:#2e7d32; }
 </style>
 </head>
 <body>
 <h1>🐢 Turtle-Labyrinth – Lehrer-Steuerung</h1>
 <div class="small">Beamer: <a href="/beamer" target="_blank">/beamer</a> · Schüler-Adresse: <b id="url"></b></div>
 <div id="info"></div>
+<div id="reqBox" class="hidden"><h2>⏳ Anmeldungen während des Spiels – bitte freigeben</h2><div id="reqs"></div></div>
 <div class="bar">
   <button onclick="act('start')">▶︎ Spiel starten (neu)</button>
   <button onclick="act('skip')">⏭ Zug überspringen</button>
@@ -83,6 +93,20 @@ function render() {
     (st.phase === "playing" ? ` · dran: Team ${NAMES[st.current]} (tippt: ${st.typer})` : "") +
     (st.time_left !== null ? ` · ⏱ ${st.time_left} s` : "") +
     (st.winners.length ? " · Ziel: " + st.winners.map(c => NAMES[c]).join(", ") : "");
+  // Warteliste
+  const reqs = st.requests || [];
+  $("reqBox").classList.toggle("hidden", !reqs.length);
+  document.title = (reqs.length ? `(${reqs.length}) ` : "") + "Turtle-Labyrinth – Lehrer";
+  const reqHtml = reqs.map(r => `<div class="req">
+      <span class="chip" style="background:${COLS[r.color]}"></span>
+      <span class="who">${esc(r.name)} (${r.number}) → Team ${NAMES[r.color]}</span>
+      <span class="small">Gerät ${esc(r.ip)}</span>
+      <button class="ok" onclick="act('approve',{rid:'${r.rid}'})">Freigeben</button>
+      <button class="danger" onclick="act('reject',{rid:'${r.rid}'})">Ablehnen</button>
+      ${r.warnings.map(w => `<div class="warn">⚠️ ${esc(w)}</div>`).join("")}
+    </div>`).join("");
+  if ($("reqs").innerHTML !== reqHtml) $("reqs").innerHTML = reqHtml;   // nur bei Änderung neu zeichnen
+
   const box = $("teams");
   for (const c of Object.keys(NAMES)) {
     let el = $("team_" + c);
@@ -97,7 +121,7 @@ function render() {
     const t = st.teams[c];
     const players = st.players.filter(p => p.color === c).sort((a, b) => a.number - b.number);
     $("ms_" + c).innerHTML = players.map(p =>
-      `<li>${esc(p.name)} (${p.number})${p.name === t.next_typer ? " ✍️" : ""}<button onclick="act('kick',{pid:'${p.pid}'})">entfernen</button></li>`).join("") || "<li><i>niemand</i></li>";
+      `<li>${esc(p.name)} (${p.number})${p.name === t.next_typer ? " ✍️" : ""} <span class="small">${esc(p.ip || "")}</span><button onclick="act('kick',{pid:'${p.pid}'})">entfernen</button></li>`).join("") || "<li><i>niemand</i></li>";
     $("inf_" + c).textContent = `${t.lines} Zeilen · ${t.turns} Züge` + (t.won ? " · 🏆 im Ziel" : t.crashed ? ` · 💥 Wand (Zeile ${t.stop_line})` : "");
     const ta = $("code_" + c);
     if (versions[c] !== t.version && document.activeElement !== ta) { ta.value = t.code; versions[c] = t.version; }
@@ -107,7 +131,7 @@ let timer;
 async function poll() {
   clearTimeout(timer);
   try { state = await (await fetch("/api/state")).json(); render(); } catch (e) { $("info").textContent = "Keine Verbindung"; }
-  timer = setTimeout(poll, 1500);
+  timer = setTimeout(poll, 1000);
 }
 poll();
 </script>

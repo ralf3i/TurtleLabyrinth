@@ -37,6 +37,13 @@ Beim ersten Start fragt macOS evtl., ob eingehende Verbindungen erlaubt sind →
 - Teams im Ziel bekommen einen Platz und werden danach übersprungen.
 - Befehle: `forward/fd`, `back/bk`, `left/lt`, `right/rt`, `repeat n:`, `for i in range(n):`, `while`, `if`, Variablen. `makeTurtle()`, `from gturtle import *`, `penUp()` usw. werden ignoriert.
 
+## Anmeldung und Schutz gegen Teamwechsel
+
+- **Vor dem Start** dürfen sich die Kinder beliebig neu anmelden und Name, Farbe, Zahl korrigieren. Eine neue Anmeldung vom selben Gerät (gleiche IP) ersetzt die alte – es bleiben keine „Geister“ in den Teams.
+- **Während des Spiels** landet jede neue Anmeldung bzw. jeder Wechsel auf einer **Warteliste** in `/admin` (Freigeben / Ablehnen). Ist das Gerät schon als anderes Kind angemeldet, steht dort z.B. „⚠️ dasselbe Gerät wie Max (Team Blau)“. Beim Freigeben ersetzt die neue Anmeldung die alte vom selben Gerät.
+- Der Lehrerrechner (`localhost`) ist von der Geräte-Regel ausgenommen – dort kann man zum Testen mehrere Spieler anmelden.
+- Jede Anmeldung (auch abgelehnte Versuche) steht mit Zeit und IP in `spieler.csv`.
+
 ## Lehrer-Steuerung
 
 - **Zug überspringen** – wenn ein Team zu lange braucht.

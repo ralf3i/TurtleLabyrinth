@@ -33,6 +33,8 @@ MAX_MOVES = 400                # max. Bewegungen/Drehungen pro Fahrt
 MAX_STEPS = 20000              # max. ausgeführte Anweisungen (gegen Endlosschleifen)
 TURN_SECONDS = 60               # Zeit pro Zug in Sekunden (0 = kein Zeitlimit), in /admin änderbar
 COLORS = ["rot", "gelb", "gruen", "blau"]
+TEAM_NAMES = {"rot": "Rot", "gelb": "Gelb", "gruen": "Grün", "blau": "Blau"}
+LOCAL_IPS = ("127.0.0.1", "::1", "::ffff:127.0.0.1")   # Lehrerrechner: keine Geräte-Regel
 STATIC = Path(__file__).parent / "static"
 PLAYER_LOG = Path(__file__).parent / "spieler.csv"   # jede Anmeldung wird hier angehängt
 
@@ -460,7 +462,8 @@ def new_team():
 S = {"phase": "lobby", "maze": make_maze(DEFAULT_COLS, DEFAULT_ROWS, DEFAULT_EXTRA),
      "players": {}, "teams": {c: new_team() for c in COLORS}, "order": [], "turn_idx": 0,
      "run_id": 0, "last_run": None, "winners": [], "join_url": "",
-     "turn_seconds": TURN_SECONDS, "turn_started": 0.0, "timeout": None, "timeout_id": 0}
+     "turn_seconds": TURN_SECONDS, "turn_started": 0.0, "timeout": None, "timeout_id": 0,
+     "requests": {}}   # Anmeldungen während des Spiels, die der Lehrer freigeben muss
 
 
 def members(color):
@@ -526,12 +529,26 @@ def time_left():
 
 
 def reset_teams():
+    for r in S["requests"].values():          # offene Anfragen verfallen (vor dem Start ist Anmelden frei)
+        if r["status"] == "pending":
+            r["status"] = "expired"
     S["teams"] = {c: new_team() for c in COLORS}
     S["order"], S["turn_idx"], S["winners"], S["last_run"] = [], 0, [], None
     S["run_id"] += 1
 
 
-def public_state(pid, admin):
+def request_warnings(r):
+    w = []
+    old = S["players"].get(r["pid"])
+    if old:
+        w.append(f"ist schon angemeldet als {old['name']} (Team {TEAM_NAMES[old['color']]})")
+    for k in same_device(r["ip"], r["pid"]):
+        p = S["players"][k]
+        w.append(f"dasselbe Gerät wie {p['name']} (Team {TEAM_NAMES[p['color']]})")
+    return w
+
+
+def public_state(pid, admin, rid=""):
     me = S["players"].get(pid)
     teams = {}
     start = S["maze"]["start"]
@@ -550,8 +567,14 @@ def public_state(pid, admin):
            "winners": S["winners"], "run_id": S["run_id"], "last_run": S["last_run"], "admin": admin,
            "me": dict(me, pid=pid) if me else None,
            "turn_seconds": S["turn_seconds"], "time_left": time_left(), "timeout": S["timeout"]}
+    req = S["requests"].get(rid)
+    if req:
+        out["request"] = {"status": req["status"], "pid": req["pid"] if req["status"] == "approved" else None}
     if admin:
         out["players"] = [dict(p, pid=k) for k, p in S["players"].items()]
+        out["requests"] = [dict(name=r["name"], color=r["color"], number=r["number"], ip=r["ip"], rid=k,
+                                warnings=request_warnings(r))
+                           for k, r in S["requests"].items() if r["status"] == "pending"]
     return out
 
 
@@ -569,6 +592,23 @@ def log_player(name, color, number, ip):
         print("Konnte spieler.csv nicht schreiben:", e)
 
 
+def same_device(ip, exclude_pid=None):
+    """Andere Spieler, die vom selben Gerät (IP) angemeldet sind. Lehrerrechner zählt nie."""
+    if not ip or ip in LOCAL_IPS:
+        return []
+    return [k for k, p in S["players"].items() if p.get("ip") == ip and k != exclude_pid]
+
+
+def add_player(pid, name, color, number, ip):
+    for k in same_device(ip, pid):            # alte Anmeldung vom selben Gerät wird ersetzt
+        S["players"].pop(k, None)
+    S["players"][pid] = {"name": name, "color": color, "number": number, "ip": ip}
+    if S["phase"] == "playing" and color not in S["order"]:
+        cur = current_team()       # Nachzügler mit neuer Farbe: in Farbreihenfolge einreihen
+        S["order"] = [c for c in COLORS if c in S["order"] or c == color]
+        S["turn_idx"] = S["order"].index(cur) if cur in S["order"] else 0
+
+
 def do_join(body, ip=""):
     name = str(body.get("name", "")).strip()[:20]
     color = body.get("color")
@@ -580,14 +620,28 @@ def do_join(body, ip=""):
         return {"ok": False, "error": "Bitte gib deinen Namen ein"}
     if color not in COLORS:
         return {"ok": False, "error": "Bitte die Farbe deiner Karte wählen"}
-    pid = body.get("pid") if body.get("pid") in S["players"] else uuid.uuid4().hex
-    S["players"][pid] = {"name": name, "color": color, "number": number}
     log_player(name, color, number, ip)
-    if S["phase"] == "playing" and color not in S["order"]:
-        cur = current_team()       # Nachzügler mit neuer Farbe: in Farbreihenfolge einreihen
-        S["order"] = [c for c in COLORS if c in S["order"] or c == color]
-        S["turn_idx"] = S["order"].index(cur) if cur in S["order"] else 0
-    return {"ok": True, "pid": pid}
+    pid = body.get("pid") if body.get("pid") in S["players"] else None
+
+    if S["phase"] != "playing":               # vor dem Start: frei anmelden und korrigieren
+        pid = pid or uuid.uuid4().hex
+        add_player(pid, name, color, number, ip)
+        return {"ok": True, "pid": pid}
+
+    if pid:                                   # nichts geändert -> einfach weiter
+        p = S["players"][pid]
+        if (p["name"], p["color"], p["number"]) == (name, color, number):
+            return {"ok": True, "pid": pid}
+    # Spiel läuft: Lehrer muss freigeben. Ältere offene Anfrage desselben Geräts/Spielers ersetzen.
+    for r in S["requests"].values():
+        if r["status"] == "pending" and ((pid and r["pid"] == pid) or
+                                         (ip not in LOCAL_IPS and r["ip"] == ip)):
+            r["status"] = "replaced"
+    rid = uuid.uuid4().hex
+    S["requests"][rid] = {"name": name, "color": color, "number": number, "ip": ip, "pid": pid,
+                          "status": "pending"}
+    return {"ok": False, "pending": True, "rid": rid,
+            "error": "Das Spiel läuft schon - warte, bis dich der Lehrer freigibt …"}
 
 
 def do_submit(body):
@@ -661,6 +715,16 @@ def do_admin(action, body):
         S["maze"] = make_maze(cols, rows, extra)
         reset_teams()
         S["phase"] = "lobby"
+    elif action in ("approve", "reject"):
+        r = S["requests"].get(body.get("rid"))
+        if not r or r["status"] != "pending":
+            return {"ok": False, "error": "Diese Anmeldung ist nicht mehr offen"}
+        if action == "reject":
+            r["status"] = "rejected"
+        else:
+            pid = r["pid"] if r["pid"] in S["players"] else uuid.uuid4().hex
+            add_player(pid, r["name"], r["color"], r["number"], r["ip"])
+            r["status"], r["pid"] = "approved", pid
     elif action == "kick":
         S["players"].pop(body.get("pid"), None)
     elif action == "kickall":
@@ -698,7 +762,7 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def is_admin(self):
-        return self.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+        return self.client_address[0] in LOCAL_IPS
 
     def send(self, status, data, ctype="application/json; charset=utf-8"):
         if not isinstance(data, bytes):
@@ -713,9 +777,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         u = urlparse(self.path)
         if u.path == "/api/state":
-            pid = parse_qs(u.query).get("pid", [""])[0]
+            q = parse_qs(u.query)
             with lock:
-                return self.send(200, public_state(pid, self.is_admin()))
+                return self.send(200, public_state(q.get("pid", [""])[0], self.is_admin(),
+                                                   q.get("rid", [""])[0]))
         if u.path in PAGES:
             if u.path == "/admin" and not self.is_admin():
                 return self.send(403, b"Nur am Lehrerrechner", "text/plain; charset=utf-8")
