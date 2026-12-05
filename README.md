@@ -52,3 +52,7 @@ Beim ersten Start fragt macOS evtl., ob eingehende Verbindungen erlaubt sind →
 - Spieler entfernen, alles zurücksetzen.
 
 Einstellungen (Port, Feldgröße, Grenzen) stehen oben in `server.py`.
+
+## Lizenz
+
+MIT – siehe [LICENSE](LICENSE). Frei verwendbar und veränderbar, auch im eigenen Unterricht.
