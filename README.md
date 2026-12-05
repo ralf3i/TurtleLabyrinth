@@ -19,6 +19,8 @@ Beim ersten Start fragt macOS evtl., ob eingehende Verbindungen erlaubt sind →
 
 ## Ablauf
 
+> **Vorschlag:** Vor dem Spiel jedes Kind eine UNO-Karte ziehen lassen (nur Farbkarten Rot/Gelb/Grün/Blau mit Zahl, ohne Aktions- und schwarze Karten). Die **Farbe** bestimmt das Team. Die **Zahl** wird mit in `spieler.csv` gespeichert und kann später für andere Team-Zusammenstellungen verwendet werden (z.B. gerade/ungerade). So entstehen zufällige, etwa gleich große Gruppen – vorher so viele Karten pro Farbe bereitlegen, wie Gruppen gleich groß sein sollen.
+
 1. Beamer-Seite öffnen (Vollbild) – dort steht die Adresse für die Kinder.
 2. Kinder melden sich an: Name, Farbe und Zahl der gezogenen UNO-Karte.
 3. In `/admin` auf **Spiel starten**.
